@@ -1,0 +1,42 @@
+# Schwarzschild black hole viewer
+
+In **Free camera**, use **Azimuth** and **Elevation** to orbit the black hole and **Distance** to move the camera inward or outward. The **Accretion disk** switch lets you see the shadow and lensed stars on their own. The **Orbit distance** slider sets the star’s radius. The orbit stays outside the disk and its physical period follows from the radius and the assumed black hole mass of 4 million Suns. **Time acceleration** controls the motion of the star, planet, and disk. Gas closer to the black hole rotates faster, and the side moving toward the camera appears brighter through relativistic Doppler beaming. The panel shows the star’s physical and on-screen periods. **On star** puts the camera just above the photosphere. Use **Look left / right** and **Look up / down** to turn from that position. **Center on black hole** resets those angles to 0°. Select **Free camera** to restore the external view.
+
+In **Atmosphere**, use the look sliders to turn above a planet orbiting the black hole. **Altitude** shows your height above the surface in kilometers and ranges from 0 to 100 km. **Planet orbit distance** sets the planet’s circular orbit independently of the star’s orbit. Switch off **Orbiting star** to hide it and pause its motion. Use **Tab** and the arrow keys to adjust the sliders with the keyboard. Press **Esc** to close the window.
+
+## Run on Windows
+
+From this folder, use the included local environment when present.
+
+```powershell
+.\.venv\Scripts\python.exe black_hole.py
+```
+
+For a fresh setup, install Python 3.12 and uv, then run these commands from this folder.
+
+```powershell
+uv venv --python 3.12
+uv pip install -r requirements.txt
+.\.venv\Scripts\python.exe black_hole.py
+```
+
+The window uses OpenGL 3.3. The photographic Milky Way panorama is included in `assets` and the app runs offline.
+
+## Documentation
+
+- [Schwarzschild black hole theory](docs/theory.md) derives the ray equation and explains the shadow and lensed disk.
+- [Black hole simulator code structure](docs/code-structure.md) follows camera input through the Python solver and GPU renderer.
+
+
+## Light rays
+
+The Schwarzschild metric is the static, spherical vacuum solution to the Einstein field equations. In units of the gravitational radius `GM/c²`, the horizon is at `r = 2`, the unstable circular photon orbit is at `r = 3`, and the innermost stable circular orbit of matter is at `r = 6`. The camera distance is the Schwarzschild radial coordinate in these units.
+
+A ray traced backward from an observer at radius `R` starts with `u = 1/R` and `du/dφ = sqrt(1 − 2/R) cos(α) / (R sin(α))`, where `u = 1/r`, `φ` is the angle in the ray's orbital plane, and `α` is the camera's local angle from the direction toward the black hole. Python integrates the null-geodesic equation `d²u/dφ² = 3u² − u` using fourth-order Runge–Kutta. Rays stop at the horizon or at infinity, with a 15-radian integration limit very close to the critical photon orbit. The GPU uses the ray table to find the first visible disk crossing or the direction on the background sky. Relativistic frequency shifts affect the appearance of the disk. Its emission profile and colors are illustrative.
+
+## Sources
+
+- The 6,000 × 3,000 background photograph is **ESO/S. Brunier**, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The renderer rotates the panorama, adjusts its brightness, and bends the light rays that sample it. [The Milky Way panorama](https://www.eso.org/public/images/eso0932a/)
+- The original `assets/starmap_4k.jpg` texture comes from [NASA Goddard Scientific Visualization Studio, Deep Star Maps](https://science.nasa.gov/svs/deep-star-maps/), by Ernie Wright and Tom Bridgman. [Original 4096 × 2048 JPEG](https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a003800/a003895/starmap_4k.jpg).
+- [Harvey Reall, Black Holes lecture notes](https://www.damtp.cam.ac.uk/user/hsr1000/black_holes_lectures_2014.pdf), chapter 2, for the Schwarzschild metric and null geodesics.
+- [Eric Bruneton, Real-time High-Quality Rendering of Non-Rotating Black Holes](https://arxiv.org/abs/2010.08735), for using planar geodesics and lookup tables in interactive rendering.
