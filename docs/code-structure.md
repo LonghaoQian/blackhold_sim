@@ -41,7 +41,7 @@ flowchart LR
 
 `Renderer.draw_scene()` computes the camera's outward radial, right, and up vectors. The view points opposite its outward radial vector and uses a perspective projection. The renderer uploads a new ray table on startup or when the distance changes. Changes to azimuth, elevation, look direction, window size, disk animation, or star position reuse the table at a fixed camera radius. Riding the star likewise reuses the table while the orbit radius stays fixed. When the scene state matches the previous frame, the renderer reuses the scene framebuffer even if the control panel needs a redraw.
 
-`Renderer.draw()` draws the pygame control panel to a texture when controls need refreshing. It presents the scene framebuffer and the panel texture in two adjacent viewports, and `main()` swaps the window buffers.
+`window_layout()` computes the scene viewport, the bottom dock, and the reveal button in window coordinates. `Renderer.draw()` presents the scene above the dock and uploads the control texture when it needs refreshing. With the dock hidden, the scene fills the window. Mouse input near the bottom edge controls a small alpha-blended **Show UI** overlay, and `main()` swaps the window buffers.
 
 ## The ray table
 

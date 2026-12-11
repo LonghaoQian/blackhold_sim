@@ -1,6 +1,7 @@
 """Interactive OpenGL viewer for a static Schwarzschild black hole."""
 
 import os
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from math import atan2, ceil, cos, degrees, hypot, radians, sin, tan, tau
@@ -30,12 +31,15 @@ from planet_terrain import (
 )
 
 ROOT = Path(__file__).resolve().parent
-PANEL_SIZE = (286, 690)
-RESET_RECT = pygame.Rect(24, 532, 238, 35)
-PLANET_RESET_RECT = pygame.Rect(24, 570, 238, 35)
-DISK_RECT = pygame.Rect(24, 485, 238, 35)
-ATMOSPHERE_RECT = pygame.Rect(24, 524, 238, 35)
-STAR_RECT = pygame.Rect(24, 288, 238, 34)
+PANEL_SIZE = (1120, 214)
+REVEAL_BUTTON_SIZE = (132, 36)
+REVEAL_ZONE_HEIGHT = 72
+FULLSCREEN_RECT = pygame.Rect(831, 8, 140, 29)
+HIDE_UI_RECT = pygame.Rect(983, 8, 112, 29)
+RESET_RECT = pygame.Rect(684, 133, 216, 34)
+DISK_RECT = pygame.Rect(684, 51, 216, 30)
+ATMOSPHERE_RECT = pygame.Rect(684, 90, 216, 30)
+STAR_RECT = pygame.Rect(351, 48, 289, 28)
 STAR_RADIUS = 0.78
 STAR_CAMERA_HEIGHT = 0.012
 STAR_CAMERA_SITE_ANGLE = radians(8)
@@ -50,7 +54,8 @@ TIME_FACTORS = (1, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 288
 FRAME_INTERVAL = 1.0 / 60.0
 DISK_PATTERN_LIFETIME = 192.0
 DISK_PATTERN_COUNT = 256
-TRACK_LEFT, TRACK_RIGHT = 31, 255
+CAMERA_TRACK = (24, 310)
+ORBIT_TRACK = (351, 640)
 BACKGROUND = "#11151e"
 BORDER = "#292f3d"
 TEXT = "#f2eee8"
@@ -86,10 +91,35 @@ class CameraMode(Enum):
 
 
 CAMERA_TABS = (
-    (CameraMode.FREE, pygame.Rect(24, 96, 82, 30)),
-    (CameraMode.STAR, pygame.Rect(112, 96, 61, 30)),
-    (CameraMode.ATMOSPHERE, pygame.Rect(179, 96, 83, 30)),
+    (CameraMode.FREE, pygame.Rect(235, 8, 104, 29)),
+    (CameraMode.STAR, pygame.Rect(347, 8, 91, 29)),
+    (CameraMode.ATMOSPHERE, pygame.Rect(446, 8, 112, 29)),
 )
+
+
+@dataclass(frozen=True)
+class WindowLayout:
+    scene: pygame.Rect
+    dock: pygame.Rect | None
+    reveal_button: pygame.Rect
+
+
+def window_layout(size, ui_visible):
+    width, height = size
+    button_width = min(width, REVEAL_BUTTON_SIZE[0])
+    button_height = min(height, REVEAL_BUTTON_SIZE[1])
+    margin = min(12, height - button_height)
+    button = pygame.Rect((width - button_width) // 2, height - button_height - margin,
+                         button_width, button_height)
+    dock = None
+    scene_height = height
+    if ui_visible:
+        scale = min(1.0, width / PANEL_SIZE[0], (height // 2) / PANEL_SIZE[1])
+        dock_width = max(1, round(PANEL_SIZE[0] * scale))
+        dock_height = max(1, round(PANEL_SIZE[1] * scale))
+        scene_height -= dock_height
+        dock = pygame.Rect((width - dock_width) // 2, scene_height, dock_width, dock_height)
+    return WindowLayout(pygame.Rect(0, 0, width, scene_height), dock, button)
 
 
 @dataclass
@@ -102,6 +132,7 @@ class Slider:
     y: int
     value: int = 0
     choices: tuple[int, ...] = ()
+    track: tuple[int, int] = CAMERA_TRACK
 
     @property
     def setting(self):
@@ -113,18 +144,23 @@ class Slider:
     def set_value(self, value):
         self.value = max(self.minimum, min(self.maximum, value))
 
+    def hit(self, x, y):
+        left, right = self.track
+        return left - 10 <= x <= right + 10 and abs(y - self.y) <= 12
+
     def drag(self, x):
-        fraction = (x - TRACK_LEFT) / (TRACK_RIGHT - TRACK_LEFT)
+        left, right = self.track
+        fraction = (x - left) / (right - left)
         self.set_value(round(self.minimum + fraction * (self.maximum - self.minimum)))
 
     def draw(self, panel, font, selected):
-        draw_text(panel, font, self.label, (24, self.y - 29))
-        draw_text(panel, font, f"{self.setting:,}{self.unit}", (262, self.y - 29),
+        left, right = self.track
+        draw_text(panel, font, self.label, (left, self.y - 26))
+        draw_text(panel, font, f"{self.setting:,}{self.unit}", (right, self.y - 26),
                   ACCENT, align_right=True)
-        x = round(TRACK_LEFT + (TRACK_RIGHT - TRACK_LEFT) *
-                  (self.value - self.minimum) / (self.maximum - self.minimum))
-        pygame.draw.line(panel, BORDER, (TRACK_LEFT, self.y), (TRACK_RIGHT, self.y), 4)
-        pygame.draw.line(panel, ACCENT, (TRACK_LEFT, self.y), (x, self.y), 3)
+        x = round(left + (right - left) * (self.value - self.minimum) / (self.maximum - self.minimum))
+        pygame.draw.line(panel, BORDER, (left, self.y), (right, self.y), 4)
+        pygame.draw.line(panel, ACCENT, (left, self.y), (x, self.y), 3)
         if selected:
             pygame.draw.circle(panel, "#554434", (x, self.y), 11)
         pygame.draw.circle(panel, ACCENT, (x, self.y), 6)
@@ -135,6 +171,11 @@ def draw_text(surface, font, text, position, color=TEXT, *, align_right=False):
     if align_right:
         position = (position[0] - glyphs.get_width(), position[1])
     surface.blit(glyphs, position)
+
+
+def draw_centered_label(surface, font, text, rect, color=TEXT):
+    label = font.render(text, True, color)
+    surface.blit(label, label.get_rect(center=rect.center))
 
 
 def format_duration(seconds):
@@ -161,23 +202,24 @@ def mounted_camera(phase, orbital_radius, arm, site_angle):
 class Controls:
     def __init__(self):
         self.camera_sliders = (
-            Slider("Azimuth", -180, 180, 26, "°", 166),
-            Slider("Elevation", -82, 82, 12, "°", 212),
-            Slider("Distance", 22, 140, 52, " M", 258),
+            Slider("Azimuth", -180, 180, 26, "°", 82),
+            Slider("Elevation", -82, 82, 12, "°", 127),
+            Slider("Distance", 22, 140, 52, " M", 172),
         )
         self.look_sliders = (
-            Slider("Look left / right", -180, 180, 0, "°", 166),
-            Slider("Look up / down", -90, 90, 0, "°", 218),
+            Slider("Look left / right", -180, 180, 0, "°", 82),
+            Slider("Look up / down", -90, 90, 0, "°", 127),
         )
         self.planet_look_sliders = (
-            Slider("Look left / right", -180, 180, 0, "°", 166),
-            Slider("Look up / down", -90, 90, 0, "°", 212),
+            Slider("Look left / right", -180, 180, 0, "°", 82),
+            Slider("Look up / down", -90, 90, 0, "°", 127),
         )
-        self.altitude = Slider("Altitude", 0, 100, 2, " km", 258)
-        self.star_orbit_distance = Slider("Star orbit distance", 26, 100, 36, " M", 362)
-        self.planet_orbit_distance = Slider("Planet orbit distance", 26, 140, 64, " M", 362)
+        self.altitude = Slider("Altitude", 0, 100, 2, " km", 172)
+        self.star_orbit_distance = Slider("Star orbit distance", 26, 100, 36, " M", 108, track=ORBIT_TRACK)
+        self.planet_orbit_distance = Slider("Planet orbit distance", 26, 140, 64, " M", 108, track=ORBIT_TRACK)
         self.time_acceleration = Slider("Time acceleration", 0, len(TIME_FACTORS) - 1,
-                                        TIME_FACTORS.index(3600), "×", 413, choices=TIME_FACTORS)
+                                        TIME_FACTORS.index(3600), "×", 150,
+                                        choices=TIME_FACTORS, track=ORBIT_TRACK)
         self.camera_mode = CameraMode.FREE
         self.show_star = True
         self.star_phase = INITIAL_PHASE
@@ -185,10 +227,13 @@ class Controls:
         self.disk_time = 0.0
         self.show_disk = True
         self.show_atmosphere = True
+        self.ui_visible = True
+        self.reveal_visible = False
+        self.window = pygame.Window.from_display_module()
         self.active = None
         self.focus = None
         self.surface = pygame.Surface(PANEL_SIZE)
-        self.title_font = pygame.font.SysFont("segoeui", 28, bold=True)
+        self.title_font = pygame.font.SysFont("segoeui", 22, bold=True)
         self.label_font = pygame.font.SysFont("segoeui", 16, bold=True)
         self.body_font = pygame.font.SysFont("segoeui", 15)
         self.small_font = pygame.font.SysFont("segoeui", 13)
@@ -200,10 +245,6 @@ class Controls:
     @property
     def on_planet(self):
         return self.camera_mode is CameraMode.ATMOSPHERE
-
-    @property
-    def reset_rect(self):
-        return PLANET_RESET_RECT if self.on_planet else RESET_RECT
 
     @property
     def view_sliders(self):
@@ -287,7 +328,55 @@ class Controls:
             self.show_star = True
         self.active = self.focus = None
 
-    def handle(self, event, view_width, panel_width, height):
+    def set_ui_visible(self, visible):
+        self.ui_visible = visible
+        self.reveal_visible = False
+        self.active = self.focus = None
+
+    def toggle_fullscreen(self):
+        try:
+            if pygame.display.is_fullscreen():
+                self.window.set_windowed()
+            else:
+                self.window.set_fullscreen(desktop=True)
+        except pygame.error as error:
+            print(f"Could not change full-screen mode. {error}", file=sys.stderr)
+            return False
+        self.active = self.focus = None
+        return True
+
+    @staticmethod
+    def in_reveal_zone(position, size):
+        x, y = position
+        width, height = size
+        return 0 <= x < width and max(0, height - REVEAL_ZONE_HEIGHT) <= y < height
+
+    def handle_hidden_ui(self, event, size):
+        previous = self.reveal_visible
+        if event.type in (pygame.WINDOWLEAVE, pygame.WINDOWFOCUSLOST, pygame.WINDOWMINIMIZED):
+            self.reveal_visible = False
+        elif event.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
+            self.reveal_visible = self.in_reveal_zone(event.pos, size)
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.reveal_visible:
+                if window_layout(size, False).reveal_button.collidepoint(event.pos):
+                    self.set_ui_visible(True)
+                    return True
+        elif event.type in (pygame.WINDOWENTER, pygame.WINDOWRESIZED, pygame.WINDOWSIZECHANGED):
+            self.reveal_visible = pygame.mouse.get_focused() and self.in_reveal_zone(pygame.mouse.get_pos(), size)
+        return previous != self.reveal_visible
+
+    def handle(self, event, size):
+        if event.type == pygame.KEYDOWN and (
+            event.key == pygame.K_F11 or (event.key == pygame.K_ESCAPE and pygame.display.is_fullscreen())
+        ):
+            return self.toggle_fullscreen()
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_h:
+            self.set_ui_visible(not self.ui_visible)
+            if not self.ui_visible and pygame.mouse.get_focused():
+                self.reveal_visible = self.in_reveal_zone(pygame.mouse.get_pos(), size)
+            return True
+        if not self.ui_visible:
+            return self.handle_hidden_ui(event, size)
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_TAB:
                 direction = -1 if event.mod & pygame.KMOD_SHIFT else 1
@@ -303,17 +392,24 @@ class Controls:
             return True
         if event.type not in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION):
             return False
-        x = (event.pos[0] - view_width) * PANEL_SIZE[0] / panel_width
-        y = event.pos[1] * PANEL_SIZE[1] / height
+        dock = window_layout(size, True).dock
+        x = (event.pos[0] - dock.x) * PANEL_SIZE[0] / dock.width
+        y = (event.pos[1] - dock.y) * PANEL_SIZE[1] / dock.height
         if event.type == pygame.MOUSEMOTION:
             if self.active:
                 self.active.drag(x)
                 return True
             return False
-        if event.button != 1:
+        if event.button != 1 or not dock.collidepoint(event.pos):
             return False
+        if FULLSCREEN_RECT.collidepoint(x, y):
+            return self.toggle_fullscreen()
+        if HIDE_UI_RECT.collidepoint(x, y):
+            self.set_ui_visible(False)
+            self.reveal_visible = self.in_reveal_zone(event.pos, size)
+            return True
         for slider in self.active_sliders:
-            if TRACK_LEFT - 12 <= x <= TRACK_RIGHT + 12 and abs(y - slider.y) <= 15:
+            if slider.hit(x, y):
                 self.active = self.focus = slider
                 slider.drag(x)
                 return True
@@ -332,7 +428,7 @@ class Controls:
         if self.on_planet and ATMOSPHERE_RECT.collidepoint(x, y):
             self.show_atmosphere = not self.show_atmosphere
             return True
-        if self.reset_rect.collidepoint(x, y):
+        if RESET_RECT.collidepoint(x, y):
             reset_sliders = self.planet_look_sliders if self.on_planet else self.view_sliders
             for slider in reset_sliders:
                 slider.set_value(slider.default)
@@ -345,58 +441,63 @@ class Controls:
     def draw_switch(self, label, rect, enabled):
         y = rect.centery
         draw_text(self.surface, self.label_font, label, (rect.left, y - 9))
+        switch_x = rect.right - 34
         pygame.draw.rect(self.surface, ACCENT if enabled else BORDER,
-                         (226, y - 8, 34, 17), border_radius=9)
+                         (switch_x, y - 8, 34, 17), border_radius=9)
         pygame.draw.circle(self.surface, BACKGROUND if enabled else MUTED,
-                           (251 if enabled else 235, y), 6)
+                           (switch_x + (25 if enabled else 9), y), 6)
 
     def draw(self):
         panel = self.surface
         panel.fill(BACKGROUND)
-        pygame.draw.line(panel, BORDER, (0, 0), (0, PANEL_SIZE[1]))
-        draw_text(panel, self.title_font, "Schwarzschild", (24, 22))
-        mass = f"Black hole mass  {BLACK_HOLE_SOLAR_MASSES:,} Suns"
-        draw_text(panel, self.body_font, mass, (25, 59), MUTED)
-        pygame.draw.line(panel, BORDER, (24, 86), (262, 86))
+        pygame.draw.line(panel, BORDER, (0, 0), (PANEL_SIZE[0], 0))
+        pygame.draw.line(panel, BORDER, (24, 45), (1096, 45))
+        draw_text(panel, self.title_font, "Schwarzschild", (24, 8))
+        mass = f"{BLACK_HOLE_SOLAR_MASSES:,} solar masses"
+        draw_text(panel, self.body_font, mass, (583, 13), MUTED)
+        pygame.draw.rect(panel, BORDER, FULLSCREEN_RECT, width=1, border_radius=5)
+        fullscreen_label = "Exit full screen" if pygame.display.is_fullscreen() else "Full screen"
+        draw_centered_label(panel, self.body_font, fullscreen_label, FULLSCREEN_RECT)
+        pygame.draw.rect(panel, BORDER, HIDE_UI_RECT, width=1, border_radius=5)
+        draw_centered_label(panel, self.body_font, "Hide UI", HIDE_UI_RECT)
+        for x in (329, 662, 921):
+            pygame.draw.line(panel, BORDER, (x, 56), (x, 196))
         for mode, rect in CAMERA_TABS:
             selected = self.camera_mode is mode
             if selected:
                 pygame.draw.rect(panel, "#392d26", rect, border_radius=6)
             pygame.draw.rect(panel, ACCENT if selected else BORDER, rect, width=1, border_radius=6)
-            label_x = rect.centerx - self.body_font.size(mode.value)[0] // 2
-            draw_text(panel, self.body_font, mode.value, (label_x, rect.y + 5), ACCENT if selected else TEXT)
+            draw_centered_label(panel, self.body_font, mode.value, rect, ACCENT if selected else TEXT)
 
         for slider in self.view_sliders:
             slider.draw(panel, self.label_font, slider is self.focus)
         if self.on_star:
-            draw_text(panel, self.small_font, "0° faces the black hole", (24, 245), MUTED)
-
-        pygame.draw.line(panel, BORDER, (24, 274), (262, 274))
+            draw_text(panel, self.small_font, "0° faces the black hole", (24, 150), MUTED)
         self.draw_switch("Orbiting star", STAR_RECT, self.show_star)
         for slider in self.orbit_sliders:
             slider.draw(panel, self.label_font, slider is self.focus)
 
         period = self.orbit_period
         period_label = "Planet orbit period" if self.on_planet else "Star orbit period"
-        draw_text(panel, self.small_font, period_label, (24, 430), MUTED)
-        draw_text(panel, self.small_font, format_duration(period), (262, 430), align_right=True)
-        draw_text(panel, self.small_font, "One orbit on screen", (24, 450), MUTED)
+        draw_text(panel, self.small_font, period_label, (351, 167), MUTED)
+        draw_text(panel, self.small_font, format_duration(period), (640, 167), align_right=True)
+        draw_text(panel, self.small_font, "One orbit on screen", (351, 186), MUTED)
         draw_text(panel, self.small_font, format_duration(period / self.time_acceleration.setting),
-                  (262, 450), align_right=True)
+                  (640, 186), align_right=True)
 
-        pygame.draw.line(panel, BORDER, (24, 477), (262, 477))
         self.draw_switch("Accretion disk", DISK_RECT, self.show_disk)
         if self.on_planet:
             self.draw_switch("Atmospheric scattering", ATMOSPHERE_RECT, self.show_atmosphere)
-        pygame.draw.rect(panel, BORDER, self.reset_rect, width=1, border_radius=6)
+        pygame.draw.rect(panel, BORDER, RESET_RECT, width=1, border_radius=6)
         reset_label = "Reset camera" if self.camera_mode is CameraMode.FREE else "Center on black hole"
-        draw_text(panel, self.label_font, reset_label, (37, self.reset_rect.y + 7))
+        draw_centered_label(panel, self.label_font, reset_label, RESET_RECT)
 
-        pygame.draw.line(panel, BORDER, (24, 620), (262, 620))
-        draw_text(panel, self.small_font, "Horizon  2 M", (24, 634), MUTED)
-        draw_text(panel, self.small_font, "Photon sphere  3 M", (262, 634), MUTED, align_right=True)
-        draw_text(panel, self.small_font, "1 M = GM / c²", (24, 655), MUTED)
-        draw_text(panel, self.small_font, "ESO/S. Brunier", (262, 655), MUTED, align_right=True)
+        draw_text(panel, self.small_font, "Horizon", (944, 59), MUTED)
+        draw_text(panel, self.small_font, "2 M", (1095, 59), align_right=True)
+        draw_text(panel, self.small_font, "Photon sphere", (944, 82), MUTED)
+        draw_text(panel, self.small_font, "3 M", (1095, 82), align_right=True)
+        draw_text(panel, self.small_font, "1 M = GM / c²", (944, 107), MUTED)
+        draw_text(panel, self.small_font, "ESO/S. Brunier", (944, 137), MUTED)
         return panel
 
 
@@ -416,6 +517,15 @@ class Renderer:
         self.terrain.repeat_x = self.terrain.repeat_y = False
         self.panel = gl.texture(PANEL_SIZE, 3)
         self.panel.repeat_x = self.panel.repeat_y = False
+
+        button = pygame.Surface(REVEAL_BUTTON_SIZE, pygame.SRCALPHA)
+        button_rect = button.get_rect()
+        pygame.draw.rect(button, (17, 21, 30, 155), button_rect, border_radius=7)
+        pygame.draw.rect(button, (255, 198, 134, 150), button_rect, width=1, border_radius=7)
+        button_font = pygame.font.SysFont("segoeui", 16, bold=True)
+        draw_centered_label(button, button_font, "Show UI", button_rect)
+        self.reveal_button = gl.texture(REVEAL_BUTTON_SIZE, 4, pygame.image.tobytes(button, "RGBA", flipped=True))
+        self.reveal_button.repeat_x = self.reveal_button.repeat_y = False
         self.rays = None
         self.target = None
         self.framebuffer = None
@@ -496,7 +606,14 @@ class Renderer:
         self.scene_quad.render(vertices=3)
         self.rendered_state = scene_state
 
-    def draw(self, controls, width, height, view_width, *, update_panel=True):
+    def present(self, texture, rect, window_height):
+        self.gl.viewport = (rect.x, window_height - rect.bottom, rect.width, rect.height)
+        texture.use(0)
+        self.present_quad.render(vertices=3)
+
+    def draw(self, controls, size, *, update_panel=True):
+        layout = window_layout(size, controls.ui_visible)
+        _, height = size
         star_surface_center = planet_atmosphere = None
         if controls.on_star:
             camera, star_surface_center = controls.star_view
@@ -505,19 +622,23 @@ class Renderer:
         else:
             camera = controls.camera
         visible_star = None if controls.on_star else controls.star_position
-        self.draw_scene(camera, controls.show_disk, (view_width, height), visible_star,
+        self.draw_scene(camera, controls.show_disk, layout.scene.size, visible_star,
                         disk_animation=controls.disk_animation, star_surface_center=star_surface_center,
                         planet_atmosphere=planet_atmosphere, look_angles=controls.look_angles,
                         show_atmosphere=controls.show_atmosphere)
-        if update_panel:
-            self.panel.write(pygame.image.tobytes(controls.draw(), "RGB", flipped=True))
         self.gl.screen.use()
-        self.gl.viewport = (0, 0, view_width, height)
-        self.target.use(0)
-        self.present_quad.render(vertices=3)
-        self.gl.viewport = (view_width, 0, width - view_width, height)
-        self.panel.use(0)
-        self.present_quad.render(vertices=3)
+        if layout.dock is not None:
+            self.gl.clear(17 / 255, 21 / 255, 30 / 255, 1.0)
+        self.present(self.target, layout.scene, height)
+        if layout.dock is not None:
+            if update_panel:
+                self.panel.write(pygame.image.tobytes(controls.draw(), "RGB", flipped=True))
+            self.present(self.panel, layout.dock, height)
+        elif controls.reveal_visible:
+            self.gl.enable(moderngl.BLEND)
+            self.gl.blend_func = (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA)
+            self.present(self.reveal_button, layout.reveal_button, height)
+            self.gl.disable(moderngl.BLEND)
 
 
 def open_window():
@@ -546,15 +667,13 @@ def main():
         visible = True
         last_update = next_frame = perf_counter()
         while True:
-            width, height = pygame.display.get_window_size()
-            drawable = visible and width >= 3 and height >= 1
+            size = pygame.display.get_window_size()
+            drawable = visible and size[0] >= 3 and size[1] >= 2
             animating = drawable and (controls.show_star or controls.show_disk or controls.on_planet)
             if drawable:
-                panel_width = min(PANEL_SIZE[0], max(1, width // 3))
-                view_width = width - panel_width
                 now = perf_counter()
                 if dirty or (animating and now >= next_frame):
-                    renderer.draw(controls, width, height, view_width, update_panel=dirty)
+                    renderer.draw(controls, size, update_panel=dirty)
                     pygame.display.flip()
                     next_frame = now + FRAME_INTERVAL
                     dirty = False
@@ -571,6 +690,7 @@ def main():
             for event in (event, *pygame.event.get()):
                 if event.type == pygame.QUIT or (
                     event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+                    and not pygame.display.is_fullscreen()
                 ):
                     return
                 if event.type == pygame.WINDOWMINIMIZED:
@@ -580,8 +700,9 @@ def main():
                     dirty = True
                 if event.type in (pygame.WINDOWEXPOSED, pygame.WINDOWRESIZED, pygame.WINDOWSIZECHANGED):
                     dirty = True
-                if drawable:
-                    dirty |= controls.handle(event, view_width, panel_width, height)
+                    size = pygame.display.get_window_size()
+                if size[0] >= 3 and size[1] >= 2:
+                    dirty |= controls.handle(event, size)
     finally:
         pygame.quit()
 

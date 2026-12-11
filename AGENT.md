@@ -9,6 +9,8 @@ Status recorded on 2026-12-11. The project is a Python and OpenGL desktop viewer
 - **Atmosphere** follows an Earth-sized planet with its own orbit distance, look controls, and a 0–100 km altitude slider. The planet has a mountain range around the viewing valley. **Atmospheric scattering** lets you compare the same terrain and sky with or without haze.
 - **Time acceleration** advances the disk, star, and planet in Schwarzschild coordinate time. The inner disk rotates faster than the outer disk, and Doppler beaming brightens the approaching gas.
 
+- The bottom control dock has a **Hide UI** button. The scene fills the window while the dock is hidden, and a translucent **Show UI** button appears when the pointer approaches the bottom edge. **Full screen** and **F11** switch the existing OpenGL window between desktop full screen and windowed mode.
+
 ## Implementation and model assumptions
 
 - [black_hole.py](black_hole.py) handles camera modes, controls, and the shared simulation clock.
