@@ -18,9 +18,12 @@ uniform vec3 star_position;
 uniform float star_radius;
 uniform bool show_star_surface;
 uniform vec2 star_surface_center;
-uniform bool show_planet_atmosphere;
+uniform bool show_planet;
+uniform bool show_atmosphere;
 uniform vec3 planet_atmosphere; // Local up vector's y and z, then altitude in km.
 uniform float planet_radius_km;
+uniform sampler2D terrain_map;
+uniform vec4 terrain_bounds; // Radius, maximum height, clearing radius, maximum grade.
 
 in vec2 uv;
 out vec4 pixel;
@@ -261,7 +264,66 @@ vec3 shade_star_surface(vec3 direction, vec3 background) {
     return mix(rim, surface_color, coverage);
 }
 
-vec3 planet_ground(vec3 point, float distance_km) {
+float terrain_height(vec2 horizontal_km) {
+    return textureLod(terrain_map, 0.5 + horizontal_km / (2.0 * terrain_bounds.x), 0.0).r;
+}
+
+float terrain_clearance(float distance_km, float altitude, float observer_radius, float projected,
+                        vec2 horizontal_direction) {
+    float radial_offset = distance_km * (2.0 * projected + distance_km);
+    float radius = sqrt(observer_radius * observer_radius + radial_offset);
+    float height = altitude + radial_offset / (radius + observer_radius);
+    return height - terrain_height(horizontal_direction * distance_km);
+}
+
+float intersect_mountains(float altitude, float observer_radius, float projected,
+                          vec2 horizontal_direction, float sphere_distance) {
+    float horizontal_speed = length(horizontal_direction);
+    if (horizontal_speed < 1e-5) {
+        return -1.0;
+    }
+
+    float shell_gap = (altitude - terrain_bounds.y) * (observer_radius + planet_radius_km + terrain_bounds.y);
+    float discriminant = projected * projected - shell_gap;
+    if (discriminant < 0.0 || (shell_gap > 0.0 && projected >= 0.0)) {
+        return -1.0;
+    }
+    float shell_root = sqrt(discriminant);
+    float start = terrain_bounds.z / horizontal_speed;
+    if (shell_gap > 0.0) {
+        start = max(start, shell_gap / (-projected + shell_root));
+    }
+    float finish = min(terrain_bounds.x / horizontal_speed, -projected + shell_root);
+    if (sphere_distance >= 0.0) {
+        finish = min(finish, sphere_distance);
+    }
+
+    float radial_speed = (abs(projected) + finish) / planet_radius_km;
+    float clearance_rate = max(0.05, radial_speed + terrain_bounds.w * horizontal_speed);
+    float previous = start;
+    float distance_km = start;
+    for (int step = 0; step < 88 && distance_km < finish; ++step) {
+        float gap = terrain_clearance(distance_km, altitude, observer_radius, projected,
+                                      horizontal_direction);
+        if (gap <= 0.0) {
+            for (int refine = 0; refine < 6; ++refine) {
+                float middle = 0.5 * (previous + distance_km);
+                if (terrain_clearance(middle, altitude, observer_radius, projected,
+                                      horizontal_direction) > 0.0) {
+                    previous = middle;
+                } else {
+                    distance_km = middle;
+                }
+            }
+            return distance_km;
+        }
+        previous = distance_km;
+        distance_km += clamp(gap / clearance_rate, 0.38, 5.0);
+    }
+    return -1.0;
+}
+
+vec3 planet_ground(vec3 point, float distance_km, vec2 horizontal_km, vec3 forward) {
     float areas = surface_noise(point * 0.011 + vec3(3.1, 8.7, 1.9));
     float vegetation = surface_noise(point * 0.09);
     float relief = surface_noise(point * 0.45);
@@ -272,12 +334,28 @@ vec3 planet_ground(vec3 point, float distance_km) {
     vec3 vegetation_color = vec3(0.054, 0.100, 0.039);
     vec3 land = mix(rock, vegetation_color, smoothstep(0.20, 0.76, vegetation));
     land *= 0.58 + 0.70 * relief + 0.33 * detail;
+    float elevation = terrain_height(horizontal_km);
+    vec3 normal = normalize(point);
+    if (elevation > 0.01) {
+        float spacing = 2.0 * terrain_bounds.x / float(textureSize(terrain_map, 0).x);
+        vec2 east = vec2(spacing, 0.0);
+        vec2 north = vec2(0.0, spacing);
+        float de = (terrain_height(horizontal_km + east) - terrain_height(horizontal_km - east)) / (2.0 * spacing);
+        float dn = (terrain_height(horizontal_km + north) - terrain_height(horizontal_km - north)) / (2.0 * spacing);
+        normal = normalize(normal - vec3(de, 0.0, 0.0) - dn * forward);
+        vec3 stone = mix(vec3(0.065, 0.075, 0.078), vec3(0.28, 0.22, 0.16), relief);
+        float snow = smoothstep(2.75, 4.05, elevation + 0.40 * (vegetation - 0.5));
+        snow *= 1.0 - smoothstep(0.58, 1.4, length(vec2(de, dn)));
+        vec3 mountain = mix(stone, vec3(0.77, 0.82, 0.85), snow);
+        land = mix(land, mountain, smoothstep(0.15, 1.5, elevation));
+        coast = max(coast, smoothstep(0.0, 0.3, elevation));
+    }
     // The accretion disk illuminates the planet from the direction of the black hole.
-    float light = 0.30 + 2.5 * max(normalize(point).z, 0.0);
+    float light = 0.30 + 2.5 * max(normal.z, 0.0);
     return mix(ocean, land, coast) * light;
 }
 
-vec3 shade_planet_atmosphere(vec3 direction) {
+vec3 shade_planet(vec3 direction) {
     direction = normalize(direction);
     const float atmosphere_top_km = 120.0;
     const vec2 scale_height_km = vec2(8.0, 1.2);
@@ -291,19 +369,33 @@ vec3 shade_planet_atmosphere(vec3 direction) {
     vec3 observer = observer_radius * vec3(0.0, planet_atmosphere.xy);
     float projected = dot(observer, direction);
     // Factor the radius differences to retain precision near the surface.
-    float top_gap = (atmosphere_top_km - altitude)
-                  * (2.0 * planet_radius_km + atmosphere_top_km + altitude);
-    float outer_distance = sqrt(projected * projected + top_gap) - projected;
     float ground_gap = altitude * (2.0 * planet_radius_km + altitude);
     float ground_discriminant = projected * projected - ground_gap;
-    bool hit_ground = projected < 0.0 && ground_discriminant >= 0.0;
-    float distance_km = outer_distance;
+    float sphere_distance = -1.0;
+    if (projected < 0.0 && ground_discriminant >= 0.0) {
+        sphere_distance = ground_gap / (-projected + sqrt(ground_discriminant));
+    }
+    vec3 forward = vec3(0.0, -planet_atmosphere.y, planet_atmosphere.x);
+    vec2 horizontal_direction = vec2(direction.x, dot(direction, forward));
+    float mountain_distance = intersect_mountains(altitude, observer_radius, projected,
+                                                  horizontal_direction, sphere_distance);
+    float distance_km = mountain_distance >= 0.0 ? mountain_distance : sphere_distance;
     vec3 background;
-    if (hit_ground) {
-        distance_km = ground_gap / (-projected + sqrt(ground_discriminant));
-        background = planet_ground(observer + direction * distance_km, distance_km);
+    if (distance_km >= 0.0) {
+        background = planet_ground(observer + direction * distance_km, distance_km,
+                                   horizontal_direction * distance_km, forward);
+        if (!show_atmosphere) {
+            return pow(clamp(background, 0.0, 1.0), vec3(1.0 / 2.2));
+        }
     } else {
-        background = pow(clamp(trace(direction), 0.0, 1.0), vec3(2.2));
+        vec3 sky_color = trace(direction);
+        if (!show_atmosphere) {
+            return sky_color;
+        }
+        background = pow(clamp(sky_color, 0.0, 1.0), vec3(2.2));
+        float top_gap = (atmosphere_top_km - altitude)
+                      * (2.0 * planet_radius_km + atmosphere_top_km + altitude);
+        distance_km = sqrt(projected * projected + top_gap) - projected;
     }
 
     vec2 optical_depth = vec2(0.0);
@@ -346,8 +438,8 @@ vec3 shade_planet_atmosphere(vec3 direction) {
 void main() {
     vec2 screen = (2.0 * uv - 1.0) * camera_extent;
     vec3 direction = look_rotation * vec3(screen, 1.0);
-    if (show_planet_atmosphere) {
-        pixel = vec4(shade_planet_atmosphere(direction), 1.0);
+    if (show_planet) {
+        pixel = vec4(shade_planet(direction), 1.0);
         return;
     }
     vec3 color = trace(direction);

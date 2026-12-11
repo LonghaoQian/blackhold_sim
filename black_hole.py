@@ -21,11 +21,20 @@ from geodesics import (
     ray_table,
     shadow_angle,
 )
+from planet_terrain import (
+    TERRAIN_CLEARING_KM,
+    TERRAIN_HEIGHT_KM,
+    TERRAIN_RADIUS_KM,
+    maximum_grade,
+    terrain_heightmap,
+)
 
 ROOT = Path(__file__).resolve().parent
 PANEL_SIZE = (286, 690)
 RESET_RECT = pygame.Rect(24, 532, 238, 35)
+PLANET_RESET_RECT = pygame.Rect(24, 570, 238, 35)
 DISK_RECT = pygame.Rect(24, 485, 238, 35)
+ATMOSPHERE_RECT = pygame.Rect(24, 524, 238, 35)
 STAR_RECT = pygame.Rect(24, 288, 238, 34)
 STAR_RADIUS = 0.78
 STAR_CAMERA_HEIGHT = 0.012
@@ -175,6 +184,7 @@ class Controls:
         self.planet_phase = INITIAL_PLANET_PHASE
         self.disk_time = 0.0
         self.show_disk = True
+        self.show_atmosphere = True
         self.active = None
         self.focus = None
         self.surface = pygame.Surface(PANEL_SIZE)
@@ -190,6 +200,10 @@ class Controls:
     @property
     def on_planet(self):
         return self.camera_mode is CameraMode.ATMOSPHERE
+
+    @property
+    def reset_rect(self):
+        return PLANET_RESET_RECT if self.on_planet else RESET_RECT
 
     @property
     def view_sliders(self):
@@ -315,7 +329,10 @@ class Controls:
         if DISK_RECT.collidepoint(x, y):
             self.show_disk = not self.show_disk
             return True
-        if RESET_RECT.collidepoint(x, y):
+        if self.on_planet and ATMOSPHERE_RECT.collidepoint(x, y):
+            self.show_atmosphere = not self.show_atmosphere
+            return True
+        if self.reset_rect.collidepoint(x, y):
             reset_sliders = self.planet_look_sliders if self.on_planet else self.view_sliders
             for slider in reset_sliders:
                 slider.set_value(slider.default)
@@ -369,9 +386,11 @@ class Controls:
 
         pygame.draw.line(panel, BORDER, (24, 477), (262, 477))
         self.draw_switch("Accretion disk", DISK_RECT, self.show_disk)
-        pygame.draw.rect(panel, BORDER, RESET_RECT, width=1, border_radius=6)
+        if self.on_planet:
+            self.draw_switch("Atmospheric scattering", ATMOSPHERE_RECT, self.show_atmosphere)
+        pygame.draw.rect(panel, BORDER, self.reset_rect, width=1, border_radius=6)
         reset_label = "Reset camera" if self.camera_mode is CameraMode.FREE else "Center on black hole"
-        draw_text(panel, self.label_font, reset_label, (37, 539))
+        draw_text(panel, self.label_font, reset_label, (37, self.reset_rect.y + 7))
 
         pygame.draw.line(panel, BORDER, (24, 620), (262, 620))
         draw_text(panel, self.small_font, "Horizon  2 M", (24, 634), MUTED)
@@ -392,6 +411,9 @@ class Renderer:
         sky = pygame.image.load(ROOT / "assets" / "milky_way_eso.jpg")
         self.sky = gl.texture(sky.get_size(), 3, pygame.image.tobytes(sky, "RGB"))
         self.sky.repeat_y = False
+        heightmap = terrain_heightmap()
+        self.terrain = gl.texture((heightmap.shape[1], heightmap.shape[0]), 1, heightmap, dtype="f4")
+        self.terrain.repeat_x = self.terrain.repeat_y = False
         self.panel = gl.texture(PANEL_SIZE, 3)
         self.panel.repeat_x = self.panel.repeat_y = False
         self.rays = None
@@ -400,6 +422,9 @@ class Renderer:
         self.rendered_state = None
         self.scene["rays"] = 0
         self.scene["sky"] = 1
+        self.scene["terrain_map"] = 2
+        self.scene["terrain_bounds"] = (TERRAIN_RADIUS_KM, TERRAIN_HEIGHT_KM,
+                                         TERRAIN_CLEARING_KM, maximum_grade(heightmap))
         self.scene["star_radius"] = STAR_RADIUS
         self.scene["planet_radius_km"] = PLANET_RADIUS_KM
         self.scene["disk_pattern_lifetime"] = DISK_PATTERN_LIFETIME
@@ -407,11 +432,11 @@ class Renderer:
 
     def draw_scene(self, camera, show_disk, view_size, star_position=None, *,
                    disk_animation=None, star_surface_center=None, planet_atmosphere=None,
-                   look_angles=(0, 0)):
+                   look_angles=(0, 0), show_atmosphere=True):
         azimuth, elevation, distance = camera
         scene_state = (camera, show_disk, view_size, star_position,
                        disk_animation if show_disk else None, star_surface_center, planet_atmosphere,
-                       look_angles)
+                       look_angles, show_atmosphere if planet_atmosphere is not None else None)
         if self.rendered_state == scene_state:
             return
         if self.rendered_state is None or self.rendered_state[0][2] != distance:
@@ -459,9 +484,11 @@ class Renderer:
         self.scene["show_star_surface"] = star_surface_center is not None
         if star_surface_center is not None:
             self.scene["star_surface_center"] = star_surface_center
-        self.scene["show_planet_atmosphere"] = planet_atmosphere is not None
+        self.scene["show_planet"] = planet_atmosphere is not None
         if planet_atmosphere is not None:
             self.scene["planet_atmosphere"] = planet_atmosphere
+            self.scene["show_atmosphere"] = show_atmosphere
+            self.terrain.use(2)
         self.rays.use(0)
         self.sky.use(1)
         self.framebuffer.use()
@@ -480,7 +507,8 @@ class Renderer:
         visible_star = None if controls.on_star else controls.star_position
         self.draw_scene(camera, controls.show_disk, (view_width, height), visible_star,
                         disk_animation=controls.disk_animation, star_surface_center=star_surface_center,
-                        planet_atmosphere=planet_atmosphere, look_angles=controls.look_angles)
+                        planet_atmosphere=planet_atmosphere, look_angles=controls.look_angles,
+                        show_atmosphere=controls.show_atmosphere)
         if update_panel:
             self.panel.write(pygame.image.tobytes(controls.draw(), "RGB", flipped=True))
         self.gl.screen.use()

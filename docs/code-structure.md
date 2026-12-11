@@ -10,6 +10,7 @@ Python handles the camera controls and integrates light rays. OpenGL shades the 
 | [geodesics.py](../geodesics.py) | Computes the circular orbital period and analytic shadow boundary, and integrates photon trajectories with NumPy. |
 | [scene.glsl](../scene.glsl) | Looks up each pixel's trajectory and shades the disk, the orbiting star, the star map, and the shadow. |
 | [assets/milky_way_eso.jpg](../assets/milky_way_eso.jpg) | ESO/S. Brunier's photographic Milky Way panorama used for escaping light rays. |
+| [planet_terrain.py](../planet_terrain.py) | Generates the local mountain elevation map in kilometers. |
 | [requirements.txt](../requirements.txt) | Lists NumPy, pygame-ce, and ModernGL. |
 | [README.md](../README.md) | Contains Windows setup and launch commands. |
 
@@ -36,7 +37,7 @@ flowchart LR
 
 **On star** uses `Controls.star_view` to place the camera just above the photosphere and compute the star’s center in the inward-facing frame. The look sliders rotate the camera independently of that position. `Renderer.draw_scene()` builds the rotation matrix from those angles. The shader uses the rotated ray both for the distant scene and for the local sphere intersection that shades the foreground. The tabs retain their camera settings when you switch between them.
 
-**Atmosphere** uses `Controls.planet_view` and a separate orbital phase and distance. It sends the camera’s height in kilometers and local up direction to `scene.glsl`. `shade_planet_atmosphere()` intersects the ray with the ground and the top of the atmosphere, then combines single scattering and extinction with the distant ray-traced image or with procedural terrain.
+**Atmosphere** uses `Controls.planet_view` and a separate orbital phase and distance. It sends the camera’s height in kilometers and local up direction to `scene.glsl`. `shade_planet()` checks the local mountain elevation map before falling back to the spherical surface. Its terrain hit also sets the atmospheric path length. When atmospheric scattering is enabled, it blends the ground or distant ray-traced image with single scattering and extinction over the visible air path.
 
 `Renderer.draw_scene()` computes the camera's outward radial, right, and up vectors. The view points opposite its outward radial vector and uses a perspective projection. The renderer uploads a new ray table on startup or when the distance changes. Changes to azimuth, elevation, look direction, window size, disk animation, or star position reuse the table at a fixed camera radius. Riding the star likewise reuses the table while the orbit radius stays fixed. When the scene state matches the previous frame, the renderer reuses the scene framebuffer even if the control panel needs a redraw.
 
