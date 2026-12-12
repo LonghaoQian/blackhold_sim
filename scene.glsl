@@ -147,7 +147,11 @@ vec3 shade_star(vec3 color, vec3 tangent, float column, vec2 table_size, float l
 
     float surface_distance = nearest_squared / (star_radius * star_radius);
     float surface = 1.0 - smoothstep(0.78, 1.0, surface_distance);
-    float halo = 0.45 * pow(1.0 - nearest_squared / glow_squared, 2.5);
+    // Rounding can put nearest_squared a few ULPs above glow_squared.  A
+    // fractional power of that negative residue becomes NaN and draws a black
+    // wedge along the star's orbital plane on some OpenGL drivers.
+    float halo_base = max(0.0, 1.0 - nearest_squared / glow_squared);
+    float halo = 0.45 * pow(halo_base, 2.5);
     vec3 light = mix(vec3(0.56, 0.78, 1.0), vec3(1.0),
                      1.0 - clamp(surface_distance, 0.0, 1.0));
     return mix(color + halo * vec3(0.29, 0.57, 1.0), light, surface);
