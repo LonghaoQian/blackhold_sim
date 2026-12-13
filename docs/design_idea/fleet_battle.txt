@@ -1,0 +1,6 @@
+1. I would like to create Homeworld-2 style space battle near low orbit of the planet.
+2. 2 Dynamic scenes: on planet: ground anti-air lazer, missiles. in space fleet battle. Fleetsize can be adjusted.
+3. Start with the fleet battle. I want to grab models from online source including battlecruisers, destoryer, fighters and bombers.
+4. add FPS counter to UI. make multiple tabs to control the fleet size, distancea, elevation and azimuth angles.
+5. I want to add random ship explosion (like a mini nuke, bright flash), flighter trials. random ship warping into the battlefield and warp out.
+6. Create a different launch script, keep the previous one as a standealone package.

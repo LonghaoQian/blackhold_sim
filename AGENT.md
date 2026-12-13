@@ -2,6 +2,10 @@
 
 Status recorded on 2026-12-12. The project is a Python and OpenGL desktop viewer for a non-rotating Schwarzschild black hole. It runs offline using textures in `assets`.
 
+**Paused on 2026-12-12.** Development is moving to a separate Unreal Engine 5 C++ project, **OrbitalFleet**, for larger scenes and more objects. This repository stays as a working prototype and a reference for the ray solver, the lensing shader, and the fleet battle logic. The ground anti-air scene and the player-command version from [the design notes](docs/design_idea/fleet_battle.txt) were not started here.
+
+Verified on 2026-12-12 on two machines from a fresh setup: Windows 11 with Intel UHD Graphics 620 (about 37 FPS), and Ubuntu 22.04 with an NVIDIA RTX 3080 (about 60 FPS, frame-capped). On Linux, run the apps with `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`.
+
 ## Shipped features
 
 - **Free camera** orbits the black hole with azimuth, elevation, and distance controls. The renderer bends light from the ESO Milky Way panorama around the black hole.
