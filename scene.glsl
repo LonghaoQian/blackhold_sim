@@ -23,6 +23,7 @@ uniform bool show_atmosphere;
 uniform vec3 planet_atmosphere; // Local up vector's y and z, then altitude in km.
 uniform float planet_radius_km;
 uniform sampler2D terrain_map;
+uniform vec2 surface_clip; // Near and far planes for fleet depth compositing.
 uniform vec4 terrain_bounds; // Radius, maximum height, clearing radius, maximum grade.
 
 in vec2 uv;
@@ -359,7 +360,7 @@ vec3 planet_ground(vec3 point, float distance_km, vec2 horizontal_km, vec3 forwa
     return mix(ocean, land, coast) * light;
 }
 
-vec3 shade_planet(vec3 direction) {
+vec3 shade_planet(vec3 direction, float forward_cosine) {
     direction = normalize(direction);
     const float atmosphere_top_km = 120.0;
     const vec2 scale_height_km = vec2(8.0, 1.2);
@@ -386,6 +387,12 @@ vec3 shade_planet(vec3 direction) {
     float distance_km = mountain_distance >= 0.0 ? mountain_distance : sphere_distance;
     vec3 background;
     if (distance_km >= 0.0) {
+        if (surface_clip.x > 0.0) {
+            float n = surface_clip.x;
+            float f = surface_clip.y;
+            float depth = max(n, distance_km * forward_cosine);
+            gl_FragDepth = clamp(f * (depth - n) / ((f - n) * depth), 0.0, 1.0);
+        }
         background = planet_ground(observer + direction * distance_km, distance_km,
                                    horizontal_direction * distance_km, forward);
         if (!show_atmosphere) {
@@ -441,9 +448,11 @@ vec3 shade_planet(vec3 direction) {
 
 void main() {
     vec2 screen = (2.0 * uv - 1.0) * camera_extent;
-    vec3 direction = look_rotation * vec3(screen, 1.0);
+    vec3 view_ray = vec3(screen, 1.0);
+    vec3 direction = look_rotation * view_ray;
+    gl_FragDepth = 1.0;
     if (show_planet) {
-        pixel = vec4(shade_planet(direction), 1.0);
+        pixel = vec4(shade_planet(direction, 1.0 / length(view_ray)), 1.0);
         return;
     }
     vec3 color = trace(direction);

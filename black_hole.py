@@ -528,6 +528,7 @@ class Renderer:
         self.reveal_button.repeat_x = self.reveal_button.repeat_y = False
         self.rays = None
         self.target = None
+        self.terrain_depth = None
         self.framebuffer = None
         self.rendered_state = None
         self.scene["rays"] = 0
@@ -542,11 +543,12 @@ class Renderer:
 
     def draw_scene(self, camera, show_disk, view_size, star_position=None, *,
                    disk_animation=None, star_surface_center=None, planet_atmosphere=None,
-                   look_angles=(0, 0), show_atmosphere=True):
+                   look_angles=(0, 0), show_atmosphere=True, look_basis=None, surface_clip=None):
         azimuth, elevation, distance = camera
         scene_state = (camera, show_disk, view_size, star_position,
                        disk_animation if show_disk else None, star_surface_center, planet_atmosphere,
-                       look_angles, show_atmosphere if planet_atmosphere is not None else None)
+                       look_angles, show_atmosphere if planet_atmosphere is not None else None,
+                       look_basis, surface_clip)
         if self.rendered_state == scene_state:
             return
         if self.rendered_state is None or self.rendered_state[0][2] != distance:
@@ -561,13 +563,22 @@ class Renderer:
         width, height = view_size
         scale = min(1.0, 1280 / max(view_size))
         render_size = (max(1, round(width * scale)), max(1, round(height * scale)))
-        if self.target is None or self.target.size != render_size:
+        if (self.target is None or self.target.size != render_size
+                or (surface_clip is not None and self.terrain_depth is None)):
             if self.target is not None:
                 self.framebuffer.release()
                 self.target.release()
+            if self.terrain_depth is not None:
+                self.terrain_depth.release()
             self.target = self.gl.texture(render_size, 4)
             self.target.repeat_x = self.target.repeat_y = False
-            self.framebuffer = self.gl.framebuffer(color_attachments=[self.target])
+            self.terrain_depth = None
+            if surface_clip is not None:
+                self.terrain_depth = self.gl.depth_texture(render_size)
+                self.terrain_depth.compare_func = ""
+                self.terrain_depth.filter = moderngl.NEAREST, moderngl.NEAREST
+            self.framebuffer = self.gl.framebuffer(color_attachments=[self.target],
+                                                   depth_attachment=self.terrain_depth)
 
         azimuth, elevation = radians(azimuth), radians(elevation)
         self.scene["radial"] = (cos(elevation) * cos(azimuth),
@@ -583,8 +594,9 @@ class Renderer:
         cy, sy = cos(yaw), sin(yaw)
         cp, sp = cos(pitch), sin(pitch)
         # Column-major right, up, and forward vectors in the inward-facing local frame.
-        self.scene["look_rotation"] = (cy, 0.0, -sy, -sy * sp, cp, -cy * sp,
-                                       sy * cp, sp, cy * cp)
+        self.scene["look_rotation"] = look_basis or (cy, 0.0, -sy, -sy * sp, cp, -cy * sp,
+                                                      sy * cp, sp, cy * cp)
+        self.scene["surface_clip"] = surface_clip or (0.0, 0.0)
         self.scene["show_disk"] = show_disk
         if show_disk:
             self.scene["disk_animation"] = disk_animation or (0.0, DISK_PATTERN_COUNT - 1, 0.0, 0.0)
@@ -603,7 +615,12 @@ class Renderer:
         self.sky.use(1)
         self.framebuffer.use()
         self.gl.viewport = (0, 0, *render_size)
+        if surface_clip is not None:
+            self.framebuffer.clear(depth=1.0)
+            self.gl.enable(moderngl.DEPTH_TEST)
         self.scene_quad.render(vertices=3)
+        if surface_clip is not None:
+            self.gl.disable(moderngl.DEPTH_TEST)
         self.rendered_state = scene_state
 
     def present(self, texture, rect, window_height):

@@ -24,10 +24,28 @@ uv pip install -r requirements.txt
 
 The window uses OpenGL 3.3. The photographic Milky Way panorama is included in `assets` and the app runs offline.
 
+## Run the fleet battle
+
+```powershell
+.\.venv\Scripts\python.exe fleet_battle.py
+```
+
+The battle opens in **Surface** view from a mountain valley. Use the look and altitude sliders to watch from ground level or climb up to 100 km. Toggle **Atmosphere** to change the haze, or use **Orbit** for an external view.
+
+**Fleet** links the Cobalt and Ember fleet sizes by default. Unlink them to set each side independently. Battlecruisers launch their fighters and bombers at the start and replace lost strike craft. Launches wait for a battlecruiser to arrive if a fleet loses its last one. Capital ships warp in as reinforcements. The lead battlecruisers start 648 km apart. Capital ships drift near their formation positions as the smaller fighters and bombers maneuver around them. **Battlefield azimuth** and **Battlefield elevation** move the whole battle across the sky. **Distance from viewer** shows the range from the current camera to the center of the battle. Adjust it to bring both fleets and their effects closer or send them farther away. The range updates as you move the camera. Capital ships randomly pick enemy capital ships, then turn their bows to aim before firing their beams. They launch guided missiles at both capital ships and strike craft. Fighters intercept bombers with cannons and missiles. Bombers have 100 hull and keep a capital ship locked for their bright blue plasma attacks. Disabled capital ships drift and roll before exploding. Replacements wait one second after the explosion before warping in. Replacement battlecruisers warp in about 125–192 km behind their formation slots, and destroyers about 67–104 km behind theirs. They fly back into formation.
+
+Use **Hide UI** or **U** for a full-window view. Move the pointer to the bottom edge to reveal **Show UI**. Press **F11** for desktop full screen, **Space** to pause, or **R** to restart the battle.
+
+This spectator scene stages two autonomous fleets above an Earth-like planet. Ship scale is exaggerated for visibility, and the black hole and Milky Way form the distant ray-traced backdrop.
+
+- Four ship models are from **Quaternius**, CC0. [Ultimate Spaceships Pack](https://quaternius.com/packs/ultimatespaceships.html) · [GLB source files](https://github.com/trebeljahr/quaternius-showcase/tree/main/public/glb/spaceships_pack)
+- The planet uses Reto Stöckli’s NASA Goddard imagery. [NASA Blue Marble](https://science.nasa.gov/svs/blue-marble-a-seamless-image-mosaic-of-the-earth-wms/)
+
 ## Documentation
 
 - [Schwarzschild black hole theory](docs/theory.md) derives the ray equation and explains the shadow and lensed disk.
 - [Black hole simulator code structure](docs/code-structure.md) follows camera input through the Python solver and GPU renderer.
+- [Orbital Fleet battlefield logic](docs/battlefield-logic.md) explains fleet movement, weapons, replacements, viewer controls, and rendering.
 
 
 ## Light rays
